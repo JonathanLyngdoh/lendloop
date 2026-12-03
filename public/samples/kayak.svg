@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none" role="img" aria-label="Kayak illustration">
+  <rect width="240" height="160" rx="12" fill="#F4F1EC"/>
+  <path d="M28 96c40 24 144 24 184 0-8 22-44 30-92 30S36 118 28 96z" fill="#B5654A"/>
+  <path d="M40 98c38 18 122 18 160 0" stroke="#F4F1EC" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
+  <path d="M120 96V60" stroke="#3A3A3A" stroke-width="5" stroke-linecap="round"/>
+  <path d="M60 60h120" stroke="#3A3A3A" stroke-width="5" stroke-linecap="round"/>
+</svg>

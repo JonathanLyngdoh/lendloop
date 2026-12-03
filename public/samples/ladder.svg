@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none" role="img" aria-label="Step ladder illustration">
+  <rect width="240" height="160" rx="12" fill="#F4F1EC"/>
+  <path d="M92 28v100M150 28v100" stroke="#3A3A3A" stroke-width="7" stroke-linecap="round"/>
+  <path d="M92 50h58M92 72h58M92 94h58M92 116h58" stroke="#525252" stroke-width="5" stroke-linecap="round"/>
+  <path d="M92 128l-18 14M150 128l18 14" stroke="#3A3A3A" stroke-width="7" stroke-linecap="round"/>
+</svg>

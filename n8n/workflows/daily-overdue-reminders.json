@@ -1,0 +1,245 @@
+{
+  "name": "LendLoop - Daily Overdue Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "d1000000-0000-4000-8000-000000000001",
+      "name": "Daily at 08:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "'use strict';\nconst crypto = require('crypto');\n\n// Shared secret must match N8N_SHARED_SECRET on the Convex deployment.\nconst secret = $env.LENDLOOP_N8N_SHARED_SECRET;\nconst baseUrl = String($env.LENDLOOP_CONVEX_SITE_URL || '').replace(/\\/+$/, '');\nif (!secret) throw new Error('LENDLOOP_N8N_SHARED_SECRET is not configured');\nif (!baseUrl) throw new Error('LENDLOOP_CONVEX_SITE_URL is not configured');\n\nconst path = '/automation/overdue-loans';\nconst body = '';\nconst timestamp = String(Math.floor(Date.now() / 1000));\n\n// Signed string: <timestamp>.<METHOD>.<pathname>.<sha256(raw-body)>\nconst bodyHash = crypto.createHash('sha256').update(body).digest('hex');\nconst signature = crypto.createHmac('sha256', secret).update(`${timestamp}.GET.${path}.${bodyHash}`).digest('hex');\n\nreturn [{\n  json: {\n    url: `${baseUrl}${path}?limit=100`,\n    headers: {\n      'x-lendloop-timestamp': timestamp,\n      'x-lendloop-signature': `sha256=${signature}`\n    }\n  }\n}];"
+      },
+      "id": "d1000000-0000-4000-8000-000000000002",
+      "name": "Sign GET Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.headers['x-lendloop-timestamp'] }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.headers['x-lendloop-signature'] }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "d1000000-0000-4000-8000-000000000003",
+      "name": "Fetch Overdue Loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "stopWorkflow"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "'use strict';\nconst response = $input.first().json;\nconst loans = Array.isArray(response.loans) ? response.loans : [];\nconst today = new Date().toISOString().slice(0, 10);\nconst reminders = [];\nconst failures = [];\n\nfor (const loan of loans) {\n  try {\n    if (!loan || typeof loan.loanId !== 'string' || !loan.loanId) throw new Error('missing loanId');\n    if (typeof loan.dueDate !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(loan.dueDate)) {\n      throw new Error('invalid dueDate');\n    }\n    const daysOverdue = Number.isFinite(Number(loan.daysOverdue)) ? Number(loan.daysOverdue) : 0;\n    const message = `Reminder: \"${loan.toolName || 'your borrowed tool'}\" was due on ${loan.dueDate} and is ${daysOverdue} day(s) overdue.`;\n\n    reminders.push({\n      loanId: loan.loanId,\n      remindedOn: today,\n      status: 'sent',\n      channel: 'mock',\n      messageId: `mock-${loan.loanId}-${today}`\n    });\n\n    // Development-friendly destination: structured log entry. Replace with an\n    // email/Slack/Discord node later without changing the Convex write-back.\n    console.log(JSON.stringify({\n      level: 'info',\n      workflow: 'daily-overdue-reminders',\n      event: 'mock_reminder_sent',\n      loanId: loan.loanId,\n      dueDate: loan.dueDate,\n      daysOverdue,\n      message\n    }));\n  } catch (error) {\n    const reason = error instanceof Error ? error.message : 'invalid_loan';\n    failures.push({ loanId: loan && typeof loan.loanId === 'string' ? loan.loanId : '', reason });\n    console.log(JSON.stringify({\n      level: 'warn',\n      workflow: 'daily-overdue-reminders',\n      event: 'mock_reminder_failed',\n      reason\n    }));\n  }\n}\n\nreturn [{ json: { date: response.date || today, reminders, failures } }];"
+      },
+      "id": "d1000000-0000-4000-8000-000000000004",
+      "name": "Prepare Mock Reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "'use strict';\nconst crypto = require('crypto');\n\nconst secret = $env.LENDLOOP_N8N_SHARED_SECRET;\nconst baseUrl = String($env.LENDLOOP_CONVEX_SITE_URL || '').replace(/\\/+$/, '');\nif (!secret) throw new Error('LENDLOOP_N8N_SHARED_SECRET is not configured');\nif (!baseUrl) throw new Error('LENDLOOP_CONVEX_SITE_URL is not configured');\n\nconst input = $input.first().json;\nconst reminders = Array.isArray(input.reminders) ? input.reminders : [];\nconst body = JSON.stringify({ reminders });\nconst path = '/automation/overdue-reminders';\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst bodyHash = crypto.createHash('sha256').update(body).digest('hex');\nconst signature = crypto.createHmac('sha256', secret).update(`${timestamp}.POST.${path}.${bodyHash}`).digest('hex');\n\nreturn [{\n  json: {\n    url: `${baseUrl}${path}`,\n    body,\n    headers: {\n      'content-type': 'application/json',\n      'x-lendloop-timestamp': timestamp,\n      'x-lendloop-signature': `sha256=${signature}`,\n      'x-lendloop-idempotency-key': `reminders-${input.date || 'day'}-${bodyHash.slice(0, 16)}`\n    }\n  }\n}];"
+      },
+      "id": "d1000000-0000-4000-8000-000000000005",
+      "name": "Sign POST Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1180,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.headers['x-lendloop-timestamp'] }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.headers['x-lendloop-signature'] }}"
+            },
+            {
+              "name": "x-lendloop-idempotency-key",
+              "value": "={{ $json.headers['x-lendloop-idempotency-key'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "d1000000-0000-4000-8000-000000000006",
+      "name": "Write Reminder Results",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1420,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "stopWorkflow"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "'use strict';\nconst input = $input.first().json;\nconst rejected = Array.isArray(input.rejected) ? input.rejected : [];\n\nconsole.log(JSON.stringify({\n  level: 'info',\n  workflow: 'daily-overdue-reminders',\n  event: 'writeback_complete',\n  date: input.date,\n  processed: input.processed || 0,\n  duplicates: input.duplicates || 0,\n  rejected: rejected.length\n}));\n\nreturn [{ json: input }];"
+      },
+      "id": "d1000000-0000-4000-8000-000000000007",
+      "name": "Summarize Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1660,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Daily at 08:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Sign GET Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign GET Request": {
+      "main": [
+        [
+          {
+            "node": "Fetch Overdue Loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Overdue Loans": {
+      "main": [
+        [
+          {
+            "node": "Prepare Mock Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Mock Reminders": {
+      "main": [
+        [
+          {
+            "node": "Sign POST Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign POST Request": {
+      "main": [
+        [
+          {
+            "node": "Write Reminder Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Reminder Results": {
+      "main": [
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "UTC",
+    "executionTimeout": 120
+  },
+  "pinData": {},
+  "versionId": "c1000000-0000-4000-8000-000000000002",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

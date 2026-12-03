@@ -1,0 +1,286 @@
+{
+  "name": "LendLoop - Borrow Request Notifications",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-borrow-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "name": "Borrow Events Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "b1000000-0000-4000-8000-000000000001"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "'use strict';\nconst crypto = require('crypto');\n\n// Shared secret must match N8N_WEBHOOK_SECRET on the Convex deployment.\nconst secret = $env.LENDLOOP_WEBHOOK_SECRET;\nif (!secret) throw new Error('LENDLOOP_WEBHOOK_SECRET is not configured');\n\nconst item = $input.first().json;\nconst headers = item.headers || {};\nconst header = (name) => {\n  if (headers[name] !== undefined) return String(headers[name]);\n  const lower = name.toLowerCase();\n  for (const key of Object.keys(headers)) {\n    if (key.toLowerCase() === lower) return String(headers[key]);\n  }\n  return '';\n};\n\nconst timestamp = header('x-lendloop-timestamp');\nconst signature = header('x-lendloop-signature');\nconst idempotencyKey = header('x-lendloop-idempotency-key');\nconst eventHeader = header('x-lendloop-event');\n\n// Replay protection: Unix seconds, +/- 5 minutes.\nif (!/^\\d{10}$/.test(timestamp)) throw new Error('Invalid timestamp');\nconst now = Math.floor(Date.now() / 1000);\nif (Math.abs(now - Number(timestamp)) > 300) throw new Error('Stale timestamp');\n\nif (!/^sha256=[0-9a-f]{64}$/i.test(signature)) throw new Error('Invalid signature format');\nif (!/^evt_[A-Za-z0-9-]{1,100}$/.test(idempotencyKey)) throw new Error('Invalid idempotency key');\n\nlet raw;\nif (Buffer.isBuffer(item.body)) raw = item.body.toString('utf8');\nelse if (typeof item.body === 'string') raw = item.body;\nelse raw = JSON.stringify(item.body || {});\n\n// Signed string: <timestamp>.<idempotency-key>.<raw-body>\nconst expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${idempotencyKey}.${raw}`).digest('hex');\nconst provided = signature.slice(7).toLowerCase();\nconst expectedBuf = Buffer.from(expected, 'hex');\nconst providedBuf = Buffer.from(provided, 'hex');\nif (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {\n  throw new Error('Signature verification failed');\n}\n\nlet payload;\ntry {\n  payload = JSON.parse(raw);\n} catch {\n  throw new Error('Invalid JSON body');\n}\nif (!payload || typeof payload !== 'object' || typeof payload.event !== 'string') {\n  throw new Error('Invalid payload');\n}\nif (eventHeader && eventHeader !== payload.event) throw new Error('Event header mismatch');\n\nconst supported = [\n  'borrow_request.created',\n  'borrow_request.approved',\n  'borrow_request.declined',\n  'borrow_request.cancelled'\n];\nif (!supported.includes(payload.event)) throw new Error('Unsupported event type');\n\n// Idempotency: remember recently seen event ids. The marker is written only\n// after the mock notification succeeds (see Compose Mock Notification).\nconst staticData = $getWorkflowStaticData('global');\nif (!staticData.seen || typeof staticData.seen !== 'object') staticData.seen = {};\nconst cutoff = Date.now() - 24 * 60 * 60 * 1000;\nfor (const key of Object.keys(staticData.seen)) {\n  if (Number(staticData.seen[key]) < cutoff) delete staticData.seen[key];\n}\n\nreturn [{\n  json: {\n    event: payload.event,\n    idempotencyKey,\n    duplicate: Boolean(staticData.seen[idempotencyKey]),\n    payload\n  }\n}];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "name": "Verify HMAC & Replay",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "created",
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "borrow_request.created",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "created"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "approved",
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "borrow_request.approved",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "approved"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "declined",
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "borrow_request.declined",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "declined"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cancelled",
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "borrow_request.cancelled",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "cancelled"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "name": "Route by Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "'use strict';\nconst item = $input.first().json;\n\nif (item.duplicate) {\n  console.log(JSON.stringify({\n    level: 'info',\n    workflow: 'borrow-request-notifications',\n    event: 'duplicate_ignored',\n    idempotencyKey: item.idempotencyKey\n  }));\n  return [{ json: { ok: true, duplicate: true, event: item.event, idempotencyKey: item.idempotencyKey } }];\n}\n\nconst p = item.payload || {};\nconst tool = p.toolName || 'a tool';\nconst borrower = p.borrowerName || 'A neighbor';\nconst lender = p.lenderName || 'A neighbor';\nconst dates = `${p.requestedStartDate || '?'} to ${p.requestedEndDate || '?'}`;\n\nlet audience;\nlet subject;\nlet message;\nswitch (item.event) {\n  case 'borrow_request.created':\n    audience = 'lender';\n    subject = `New borrow request for ${tool}`;\n    message = `${borrower} requested \"${tool}\" for ${dates}. Approve or decline it in LendLoop.`;\n    break;\n  case 'borrow_request.approved':\n    audience = 'borrower';\n    subject = `Request approved: ${tool}`;\n    message = `${lender} approved your request for \"${tool}\" (${dates}).`;\n    break;\n  case 'borrow_request.declined':\n    audience = 'borrower';\n    subject = `Request declined: ${tool}`;\n    message = `${lender} declined your request for \"${tool}\" (${dates}).`;\n    break;\n  case 'borrow_request.cancelled':\n    audience = 'lender';\n    subject = `Request cancelled: ${tool}`;\n    message = `${borrower} cancelled their request for \"${tool}\" (${dates}).`;\n    break;\n  default:\n    throw new Error('Unsupported event type');\n}\n\n// Development-friendly destination: logs a structured mock notification. Add an\n// email/Slack/Discord node after this one (or replace this Code node) later;\n// the Convex integration does not need to change.\nconst notification = {\n  channel: 'mock',\n  audience,\n  subject,\n  message,\n  event: item.event,\n  requestId: p.requestId,\n  occurredAt: p.occurredAt\n};\nconsole.log(JSON.stringify({\n  level: 'info',\n  workflow: 'borrow-request-notifications',\n  event: 'notification_sent',\n  ...notification\n}));\n\nconst staticData = $getWorkflowStaticData('global');\nif (!staticData.seen || typeof staticData.seen !== 'object') staticData.seen = {};\nstaticData.seen[item.idempotencyKey] = Date.now();\n\nreturn [{\n  json: {\n    ok: true,\n    event: item.event,\n    idempotencyKey: item.idempotencyKey,\n    notification\n  }\n}];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "name": "Compose Mock Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "'use strict';\n// Defensive fallback: verification already rejects unknown events, so this\n// path should never run. Fail loudly rather than silently dropping an event.\nthrow new Error('Unsupported event type');"
+      },
+      "id": "a1000000-0000-4000-8000-000000000005",
+      "name": "Reject Unsupported Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000006",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1180,
+        220
+      ]
+    }
+  ],
+  "connections": {
+    "Borrow Events Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC & Replay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC & Replay": {
+      "main": [
+        [
+          {
+            "node": "Route by Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Event": {
+      "main": [
+        [
+          {
+            "node": "Compose Mock Notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Compose Mock Notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Compose Mock Notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Compose Mock Notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Unsupported Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Mock Notification": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "UTC",
+    "executionTimeout": 60
+  },
+  "pinData": {},
+  "versionId": "c1000000-0000-4000-8000-000000000001",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

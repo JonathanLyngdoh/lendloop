@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none" role="img" aria-label="Electric pressure washer illustration">
+  <rect width="240" height="160" rx="12" fill="#F4F1EC"/>
+  <rect x="72" y="46" width="64" height="68" rx="10" fill="#B5654A"/>
+  <rect x="84" y="58" width="40" height="18" rx="5" fill="#F4F1EC" opacity="0.85"/>
+  <rect x="96" y="114" width="8" height="18" rx="3" fill="#3A3A3A"/>
+  <rect x="132" y="30" width="10" height="30" rx="4" fill="#3A3A3A"/>
+  <path d="M142 44c18 4 24 14 24 26" stroke="#3A3A3A" stroke-width="5" stroke-linecap="round" fill="none"/>
+  <path d="M166 70l10 4-4 8" stroke="#3A3A3A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M150 78c8 10 8 18 0 26" stroke="#B5654A" stroke-width="3" stroke-linecap="round" fill="none" opacity="0.6"/>
+</svg>
