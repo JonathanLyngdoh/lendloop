@@ -6,8 +6,10 @@ A neighborhood tool-lending marketplace. **Milestone 2** ships the complete core
 experience: accounts synced from Clerk, tool listings with photo uploads, the full borrow
 request → approval → loan → return lifecycle, and an admin area for moderation.
 **Milestone 3** adds self-hosted [n8n](https://n8n.io) automation: HMAC-authenticated borrow
-request notifications and a daily overdue-reminder job, both running locally via Docker
-Compose and reachable from Convex Cloud through a Cloudflare Quick Tunnel during development.
+request notifications and a daily overdue-reminder job. n8n is run locally through npm;
+Convex Cloud communicates with local n8n through a Cloudflare Quick Tunnel during
+development. Docker Compose is included as an optional alternative, but was not used for
+our tested development setup.
 
 ## Stack
 
@@ -16,7 +18,7 @@ Compose and reachable from Convex Cloud through a Cloudflare Quick Tunnel during
 - [shadcn/ui](https://ui.shadcn.com) (Radix, `components.json`, CSS variables)
 - [Clerk](https://clerk.com) authentication (`@clerk/nextjs`, Clerk Core 3)
 - [Convex](https://convex.dev) database + backend, Clerk-authenticated (`convex`, `convex/react-clerk`)
-- [n8n](https://n8n.io) self-hosted automation engine (Docker Compose, Milestone 3)
+- [n8n](https://n8n.io) self-hosted automation engine (npm, Milestone 3)
 - npm
 
 ## Requirements
@@ -24,7 +26,7 @@ Compose and reachable from Convex Cloud through a Cloudflare Quick Tunnel during
 - **Node.js** 20+ (developed on Node 26), **npm** 10+
 - A **Clerk** account/application for real authentication
 - A **Convex** account/deployment for real database connectivity
-- **Docker** (Desktop on Windows/macOS, Engine on Linux) for the optional local n8n engine
+- **Docker** (Desktop on Windows/macOS, Engine on Linux) for the optional local n8n engine (Docker Compose is an optional alternative; n8n was run via npm in our tested setup)
 - **cloudflared** only while developing against Convex Cloud (see
   [Cloudflare Quick Tunnel](#cloudflare-quick-tunnel-development-only))
 
@@ -237,7 +239,81 @@ The path is signed, so a signature for `/automation/overdue-loans` cannot be rep
 missing, or stale signatures return a generic **401**. The browser cannot call these internal
 functions; there are no public Convex queries that expose automation records.
 
-### Local n8n setup (Docker Compose)
+### Local n8n setup (npm — used in tested development)
+
+This is the setup used for our tested development workflow.
+
+#### 1. Install n8n locally
+
+```bash
+npm install -g n8n
+```
+
+#### 2. Configure automation environment
+
+```bash
+cp .env.example .env.n8n
+```
+
+Fill in the **n8n automation** section of `.env.n8n`:
+
+```bash
+N8N_ENCRYPTION_KEY=<long random string>
+N8N_BASIC_AUTH_ACTIVE=true
+N8N_BASIC_AUTH_USER=admin
+N8N_BASIC_AUTH_PASSWORD=<strong password>
+WEBHOOK_URL=http://localhost:5678
+N8N_EDITOR_BASE_URL=http://localhost:5678
+LENDLOOP_CONVEX_SITE_URL=https://your-deployment.convex.site
+LENDLOOP_WEBHOOK_SECRET=<random secret A>
+LENDLOOP_N8N_SHARED_SECRET=<random secret B>
+```
+
+Generate values with `openssl rand -hex 32` or
+`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+`.env.n8n` is git-ignored. Do not reuse the same secret for both directions.
+
+#### 3. Start n8n
+
+```bash
+n8n start
+```
+
+Open <http://localhost:5678>. Create the n8n owner account when prompted (this is the primary
+editor authentication). Data persists in the local `.n8n` directory.
+
+#### 4. Import the workflows
+
+In the n8n editor: **Workflows → ⋯ → Import from File**, then select:
+
+- `n8n/workflows/borrow-request-notifications.json`
+- `n8n/workflows/daily-overdue-reminders.json`
+
+Open each workflow and **activate** it. Imported workflows start inactive. Workflow A's
+production webhook is:
+
+```
+https://<public-base-url>/webhook/lendloop-borrow-events
+```
+
+`<public-base-url>` is `http://localhost:5678` locally, or the Quick Tunnel URL below.
+
+#### 5. Cloudflare Quick Tunnel (development only)
+
+Convex Cloud cannot reach `localhost`, so expose only the local n8n port through a temporary
+HTTPS tunnel:
+
+```bash
+# Install once:
+#   Windows: winget install --id Cloudflare.cloudflared
+#   macOS:   brew install cloudflared
+#   Linux:   https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/
+cloudflared tunnel --url http://localhost:5678
+```
+
+### Local n8n setup (Docker Compose — optional alternative)
+
+If you prefer Docker over the npm installation above, Docker Compose is also available.
 
 #### 1. Install Docker
 
@@ -401,7 +477,8 @@ docker compose down -v       # remove container AND all n8n data (destructive)
 - The overdue endpoint returns only `loanId`, `toolName`, `borrowerName`, `dueDate`, and
   `daysOverdue`. No contact details or unrelated records.
 - Logs intentionally omit secrets and email addresses. n8n execution data is pruned after 7
-  days by Compose; adjust `EXECUTIONS_DATA_MAX_AGE` to your privacy policy.
+  days by default in Docker Compose (adjust `EXECUTIONS_DATA_MAX_AGE` to your policy); when
+  running n8n via npm, data persists in the local `.n8n` directory.
 - Convex automation tables and functions are internal-only; the HTTP routes are HMAC-gated and
   fail closed when unconfigured.
 
